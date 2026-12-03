@@ -42,6 +42,7 @@ default:
     when: always
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 lint_bash_scripts:
   extends: .lint_job
@@ -93,6 +94,7 @@ build_images:
     $CI_PROJECT_DIR/scripts/build_images.sh --push
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 publish_images:
   extends: .docker_publish_job_template
