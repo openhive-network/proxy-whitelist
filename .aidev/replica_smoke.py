@@ -16,7 +16,7 @@ smoke seeds the primary at fixed blocks far above the testnet's (moving the
 app's processed block, like api_smoke.py), then checks, cycle by cycle: a
 PAGE_LIMIT=2 cycle over 5 urls of one block, a url and an avatar holding a
 backslash (and the url a double quote, a tab and a non-ASCII character) stored
-exactly, byte-for-byte equal answers of
+exactly and whitelisted by its URL Standard form, byte-for-byte equal answers of
 check_url, is_whitelisted, url_accounts, avatar and cover, the replica's
 sync_status, 404 for /stream/*, new rows and empty cycles after bootstrap, a
 url author delivered below its url's block, an unreachable source, a
@@ -72,6 +72,8 @@ PAGE_URLS = [f"{PREFIX}-page-{i}.png" for i in range(5)]
 AVATAR, AVATAR2, COVER = (f"{PREFIX}-{n}.png" for n in ("avatar\\_1", "avatar2", "cover"))
 # PostgREST's text/csv doubles the backslash and escapes the quote and the tab.
 ODD = f"{PREFIX}-IMG\\_7570s \"q\"\t\u00e9.jpg"
+# Its URL Standard form, the spelling the whitelist endpoints match.
+ODD_FORM = f"{PREFIX}-IMG/_7570s%20%22q%22%C3%A9.jpg"
 B = 910_000_000
 SEED_BLOCK, PAGE_BLOCK, PROFILE_BLOCK, HEAD1 = B + 10, B + 15, B + 20, B + 30
 NEW_BLOCK, QUIET_HEAD, LATE_AUTHOR_BLOCK, LATE_BLOCK, DOWN_BLOCK, UUID_BLOCK = B + 31, B + 40, B + 45, B + 50, B + 55, B + 60
@@ -320,7 +322,10 @@ def check_paged_cycle(run: Run) -> None:
 def check_exact_values(run: Run) -> None:
     got = replica_sql(f"select md5(url) from proxy_whitelist_app.urls where url = '{ODD}'")
     assert got == md5(ODD), f"replica md5 of {ODD!r}: {got!r}"
-    assert run.same("POST", "/whitelist/check", {"url": ODD}) == b'"whitelisted"'
+    got = replica_sql(f"select serialized_url from proxy_whitelist_app.urls where url = '{ODD}'")
+    assert got == ODD_FORM, f"replica serialized_url of {ODD!r}: {got!r}"
+    assert run.same("POST", "/whitelist/check", {"url": ODD_FORM}) == b'"whitelisted"'
+    assert run.same("POST", "/whitelist/check", {"url": ODD}) == b'"unknown"'
     assert json.loads(run.same("GET", f"/avatar/{ALICE}")) == AVATAR
 
 

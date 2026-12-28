@@ -64,7 +64,7 @@ DO $__$
     },
     {
       "name": "Streams",
-      "description": "Block-ordered pages of the app's tables for replicas (contract version 2, stream_schema_version of /sync-status). Rows carry the block that introduced (accounts, urls, url authors) or last changed (profiles) them; rows older than the streams carry the sentinel block of /sync-status. A page covers [from_block, to_block] (to_block capped at the last processed block) ordered by (block, natural key) and holds at most page_size rows (default 1000, at most 100000); do not use PostgREST's limit parameter. A page shorter than page_size completes the range and its Stream-To-Block header is the applied upper bound; a full page's Stream-To-Block is its last row's block. Continue with from_block set to Stream-To-Block and after_* set to the last row's key (or from Stream-To-Block + 1 without after_* after a short page). The source identity is in the Stream-Sync-Uuid header; re-bootstrap when it changes."
+      "description": "Block-ordered pages of the app's tables for replicas (contract version 3, stream_schema_version of /sync-status). Rows carry the block that introduced (accounts, urls, url authors) or last changed (profiles) them; rows older than the streams carry the sentinel block of /sync-status. A page covers [from_block, to_block] (to_block capped at the last processed block) ordered by (block, natural key) and holds at most page_size rows (default 1000, at most 100000); do not use PostgREST's limit parameter. A page shorter than page_size completes the range and its Stream-To-Block header is the applied upper bound; a full page's Stream-To-Block is its last row's block. Continue with from_block set to Stream-To-Block and after_* set to the last row's key (or from Stream-To-Block + 1 without after_* after a short page). The source identity is in the Stream-Sync-Uuid header; re-bootstrap when it changes."
     },
     {
       "name": "Other",
@@ -81,7 +81,7 @@ DO $__$
       "post": {
         "tags": ["Whitelist"],
         "summary": "Check whitelist/blacklist status of a URL",
-        "description": "Returns 'blacklisted' if the URL is on the permanent URL blacklist, 'whitelisted' if it has been referenced in a Hive post, or 'unknown' otherwise. If blacklisted_accounts is supplied, a URL whose only authors are all in that list is reported as 'unknown' for this caller (lets each caller apply its own per-account blacklist without storing operator-specific state in the database).",
+        "description": "Returns 'blacklisted' if the URL is on the permanent URL blacklist, 'whitelisted' if it has been referenced in a Hive post, or 'unknown' otherwise. The URL is matched in its URL Standard (WHATWG) serialization, what JavaScript's new URL(url).toString() returns: a URL referenced on chain in another spelling (upper-case or unicode host, default port, unencoded characters) is found by its serialized form, and only by it. If blacklisted_accounts is supplied, a URL whose only authors are all in that list is reported as 'unknown' for this caller (lets each caller apply its own per-account blacklist without storing operator-specific state in the database).",
         "operationId": "proxy_whitelist_endpoints.check_url",
         "requestBody": {
           "required": true,
@@ -416,6 +416,13 @@ DO $__$
                       },
                       "url": {
                         "type": "string"
+                      },
+                      "serialized_url": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "description": "the URL Standard serialization of url, which the /whitelist endpoints match; null where url does not parse as a URL"
                       }
                     }
                   }
@@ -798,7 +805,7 @@ DO $__$
                     },
                     "stream_schema_version": {
                       "type": "integer",
-                      "description": "version of the /stream/* contract (2: page_size and the end-of-page Stream-To-Block, block-paged accounts)"
+                      "description": "version of the /stream/* contract (2: page_size and the end-of-page Stream-To-Block, block-paged accounts; 3: serialized_url in /stream/urls rows)"
                     },
                     "stream_sentinel_block": {
                       "type": "integer",
@@ -810,7 +817,7 @@ DO $__$
                   "last_block_num": 5000000,
                   "last_block_time": "2016-09-15T19:47:21",
                   "sync_uuid": "0b5f8f0e-6c3e-4a51-9a49-3f2f0c1d7e21",
-                  "stream_schema_version": 2,
+                  "stream_schema_version": 3,
                   "stream_sentinel_block": 4999000
                 }
               }

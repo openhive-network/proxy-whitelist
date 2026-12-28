@@ -55,11 +55,14 @@ BEGIN
   -- (track_account_creations()); NULL until the install's backfill_accounts().
   ALTER TABLE proxy_whitelist_app.app_status
     ADD COLUMN IF NOT EXISTS accounts_tracked_hive_id INT;
+  -- Every urls row has its serialized_url computed (backfill_serialized_urls()).
+  ALTER TABLE proxy_whitelist_app.app_status
+    ADD COLUMN IF NOT EXISTS urls_serialized BOOLEAN NOT NULL DEFAULT FALSE;
   -- The version of the /stream/* contract this code serves (endpoints/stream.sql).
   ALTER TABLE proxy_whitelist_app.app_status
-    ALTER COLUMN stream_schema_version SET DEFAULT 2;
-  UPDATE proxy_whitelist_app.app_status SET stream_schema_version = 2
-  WHERE stream_schema_version IS DISTINCT FROM 2;
+    ALTER COLUMN stream_schema_version SET DEFAULT 3;
+  UPDATE proxy_whitelist_app.app_status SET stream_schema_version = 3
+  WHERE stream_schema_version IS DISTINCT FROM 3;
 
   IF NOT hive.app_context_exists(__schema_name) THEN
     PERFORM hive.app_create_context(
@@ -106,6 +109,13 @@ BEGIN
   ALTER TABLE proxy_whitelist_app.urls DROP CONSTRAINT IF EXISTS urls_url_key;
   CREATE UNIQUE INDEX IF NOT EXISTS urls_url_md5_idx
     ON proxy_whitelist_app.urls (md5(url));
+
+  -- The URL Standard serialization of url (serialize_url()), the form the
+  -- imagehoster asks about and the endpoints match; NULL where url does not
+  -- parse. Several spellings can share one. Its md5 index is built by
+  -- backfill_serialized_urls(), after the column is filled.
+  ALTER TABLE proxy_whitelist_app.urls
+    ADD COLUMN IF NOT EXISTS serialized_url TEXT NULL;
 
   -- Author-URL associations: two integers per row (~12 bytes vs ~120 bytes with TEXT)
   CREATE TABLE IF NOT EXISTS proxy_whitelist_app.url_authors (

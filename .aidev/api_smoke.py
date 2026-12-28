@@ -10,7 +10,8 @@ PROXY_WHITELIST_TEST_USER_URL, seeds one URL through psql on
 PROXY_WHITELIST_TEST_ADMIN_URL, and makes the calls of CHECKS in order:
 
   root spec, sync_status, check_url unknown → (seeded) whitelisted →
-  (seeded author blacklisted by the caller) unknown → (url blacklisted) blacklisted,
+  (seeded author blacklisted by the caller) unknown, a URL seeded in another
+  spelling whitelisted by its URL Standard form → (url blacklisted) blacklisted,
   url_accounts of the seeded URL, then the /stream/* pages (seeded at fixed
   blocks, with the app's processed block moved past them; paged with
   page_size=2 by following Stream-To-Block), a profile change, avatar/cover,
@@ -40,6 +41,9 @@ ADMIN_URL = os.environ["PROXY_WHITELIST_TEST_ADMIN_URL"]
 USER_URL = os.environ["PROXY_WHITELIST_TEST_USER_URL"]
 SMOKE_PREFIX = f"https://aidev.invalid/smoke/{int(time.time())}"
 SMOKE_URL = f"{SMOKE_PREFIX}.png"
+# Seeded as extracted; the imagehoster asks with its URL Standard form.
+RESPELLED_URL = SMOKE_PREFIX.replace("https://aidev.invalid/", "https://AIDEV.invalid:443/") + "-respelled a.png"
+RESPELLED_FORM = f"{SMOKE_PREFIX}-respelled%20a.png"
 SMOKE_ACCOUNT = "aidev-smoke"
 SMOKE_HIVE_ID = 2147000001
 PLAIN_ACCOUNT = "aidev-smoke-np"
@@ -112,7 +116,7 @@ def seed_url() -> None:
         set role proxy_whitelist_owner;
         select hive.app_set_current_block_num('proxy_whitelist_app', {STREAM_HEAD});
         select proxy_whitelist_app.whitelist_urls(
-            array['{SMOKE_URL}'],
+            array['{SMOKE_URL}', '{RESPELLED_URL}'],
             proxy_whitelist_app.ensure_account({SMOKE_HIVE_ID}, '{SMOKE_ACCOUNT}', {URL_BLOCK}),
             {URL_BLOCK});
     """)
@@ -160,7 +164,8 @@ def blacklist_url() -> None:
 
 
 def cleanup() -> None:
-    smoke_urls = f"(select id from proxy_whitelist_app.urls where url like '{SMOKE_PREFIX}%')"
+    smoke_urls = (f"(select id from proxy_whitelist_app.urls"
+                  f" where url like '{SMOKE_PREFIX}%' or serialized_url like '{SMOKE_PREFIX}%')")
     names = ", ".join(f"'{n}'" for n in (SMOKE_ACCOUNT, PLAIN_ACCOUNT, *HIVEMIND_ACCOUNTS.values()))
     smoke_accounts = f"(select id from proxy_whitelist_app.accounts where name in ({names}))"
     hivemind_ids = ", ".join(str(i) for i in HIVEMIND_ACCOUNTS)
@@ -250,7 +255,7 @@ def pager(path: str, block_field: str, cursor: dict[str, str],
 def expect_identity(status: int, body: Any) -> None:
     expect(status, body, 200, want_type=dict)
     uuid.UUID(body["sync_uuid"])
-    assert body["stream_schema_version"] == 2, f"stream_schema_version {body['stream_schema_version']!r}"
+    assert body["stream_schema_version"] == 3, f"stream_schema_version {body['stream_schema_version']!r}"
     assert isinstance(body["stream_sentinel_block"], int), f"stream_sentinel_block {body['stream_sentinel_block']!r}"
 
 
@@ -279,6 +284,10 @@ CHECKS: list[tuple[str, Callable[[], None] | None, str | Callable[[str], tuple[i
     ("check_url whitelisted when the caller blacklists another account", None, "POST", "/rpc/check_url",
      {"url": SMOKE_URL, "blacklisted_accounts": ["someone-else"]},
      lambda s, b: expect(s, b, 200, "whitelisted")),
+    ("check_url whitelisted for the URL Standard form of a differently spelled url", None, "POST", "/rpc/check_url",
+     {"url": RESPELLED_FORM}, lambda s, b: expect(s, b, 200, "whitelisted")),
+    ("check_url unknown for the extracted spelling that is not its URL Standard form", None, "POST", "/rpc/check_url",
+     {"url": RESPELLED_URL}, lambda s, b: expect(s, b, 200, "unknown")),
     ("url_accounts lists the seeded author", None, "POST", "/rpc/url_accounts", {"url": SMOKE_URL},
      expect_lists_smoke_author),
     ("stream_blacklists does not list the url before blacklisting", None, "GET", "/rpc/stream_blacklists", None,
@@ -292,7 +301,7 @@ CHECKS: list[tuple[str, Callable[[], None] | None, str | Callable[[str], tuple[i
     ("sync_status reports the stream source identity", None, "GET", "/rpc/sync_status", None, expect_identity),
     ("stream_urls returns the seeded url at its block", seed_streams, "GET",
      f"/rpc/stream_urls?from_block={URL_BLOCK}&to_block={URL_BLOCK}", None,
-     expect_contains({"first_block": URL_BLOCK, "md5": md5(SMOKE_URL), "url": SMOKE_URL})),
+     expect_contains({"first_block": URL_BLOCK, "md5": md5(SMOKE_URL), "url": SMOKE_URL, "serialized_url": SMOKE_URL})),
     ("stream_url_authors returns the seeded association", None, "GET",
      f"/rpc/stream_url_authors?from_block={URL_BLOCK}&to_block={URL_BLOCK}", None,
      expect_contains({"first_block": URL_BLOCK, "url_md5": md5(SMOKE_URL), "account_name": SMOKE_ACCOUNT})),

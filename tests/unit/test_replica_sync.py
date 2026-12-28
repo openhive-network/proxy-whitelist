@@ -54,7 +54,7 @@ class FakeSource:
         if not any(a["name"] == author for a in self.rows["accounts"]):
             self.rows["accounts"].append({"first_block": block, "hive_id": hive_id, "name": author})
         if not any(u["url"] == url for u in self.rows["urls"]):
-            self.rows["urls"].append({"first_block": block, "md5": md5(url), "url": url})
+            self.rows["urls"].append({"first_block": block, "md5": md5(url), "url": url, "serialized_url": url})
         self.rows["url_authors"].append(
             {"first_block": block if author_block is None else author_block, "url_md5": md5(url), "account_name": author})
 
@@ -67,7 +67,7 @@ class FakeSource:
         if self.down:
             raise sync.SyncError("GET /sync-status: connection refused")
         return sync.SourceStatus(self.head, datetime(2026, 11, 19, 12, 0, self.head % 60, tzinfo=timezone.utc),
-                                 self.uuid, 2, 0)
+                                 self.uuid, sync.STREAM_SCHEMA_VERSION, 0)
 
     def page(self, stream: Any, from_block: int, to_block: int, after: dict[str, str], page_size: int) -> Any:
         if self.down:
@@ -422,10 +422,11 @@ def test_a_page_from_another_source_identity_is_not_applied() -> None:
 
 def test_an_unsupported_stream_schema_version_is_refused_on_first_contact(monkeypatch: pytest.MonkeyPatch) -> None:
     source, store = seeded_source(), FakeStore()
-    monkeypatch.setattr(source, "status", lambda: sync.SourceStatus(20, None, UUID, 3, 0))
+    unsupported = sync.STREAM_SCHEMA_VERSION + 1
+    monkeypatch.setattr(source, "status", lambda: sync.SourceStatus(20, None, UUID, unsupported, 0))
     assert sync.run(syncer(source, store, reset=True), 5, once=True) == 1
     assert store.uuid is None
-    assert store.error is not None and "stream_schema_version 3" in store.error
+    assert store.error is not None and f"stream_schema_version {unsupported}" in store.error
 
 
 def test_an_unreachable_source_sets_sync_error_and_backs_off_then_resumes_from_the_cursors() -> None:
