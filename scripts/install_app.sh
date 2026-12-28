@@ -168,6 +168,11 @@ psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on \
 psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on \
   -c "SET ROLE proxy_whitelist_owner; SELECT ${PROXY_WHITELIST_SCHEMA}.backfill_accounts();"
 
+# One-time fill of urls.serialized_url for rows that predate it (a full pass
+# over urls on that install), then its index; a no-op once done
+psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on \
+  -c "SET ROLE proxy_whitelist_owner; SELECT ${PROXY_WHITELIST_SCHEMA}.backfill_serialized_urls();"
+
 # Install endpoint schema (PostgREST API)
 psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on \
   -c "SET SEARCH_PATH TO ${PROXY_WHITELIST_SCHEMA};" \

@@ -44,9 +44,9 @@ BEGIN
     END IF;
 
     -- Batch insert URLs (text stored once, md5 expression index for uniqueness)
-    INSERT INTO proxy_whitelist_app.urls (url, first_block)
-    SELECT DISTINCT u, _block FROM unnest(_urls) AS u
-    WHERE u IS NOT NULL
+    INSERT INTO proxy_whitelist_app.urls (url, serialized_url, first_block)
+    SELECT u, proxy_whitelist_app.serialize_url(u), _block
+    FROM (SELECT DISTINCT u FROM unnest(_urls) AS u WHERE u IS NOT NULL) AS d
     ON CONFLICT ((md5(url))) DO NOTHING;
 
     -- Batch insert author associations (integer IDs only)
@@ -58,6 +58,32 @@ BEGIN
     ON CONFLICT DO NOTHING;
 
     GET DIAGNOSTICS __count = ROW_COUNT;
+    RETURN __count;
+END;
+$$;
+
+-- One-time fill of urls.serialized_url for the rows that predate it, then
+-- its md5 index (built after the fill rather than updated by it). Does
+-- nothing but ensure the index once app_status.urls_serialized is set, so
+-- install_app.sh can call it on every install. Returns the rows updated.
+CREATE OR REPLACE FUNCTION proxy_whitelist_app.backfill_serialized_urls()
+RETURNS BIGINT
+LANGUAGE plpgsql
+VOLATILE
+AS $$
+DECLARE
+    __count BIGINT := 0;
+BEGIN
+    IF NOT (SELECT urls_serialized FROM proxy_whitelist_app.app_status) THEN
+        UPDATE proxy_whitelist_app.urls
+           SET serialized_url = proxy_whitelist_app.serialize_url(url)
+         WHERE serialized_url IS NULL;
+        GET DIAGNOSTICS __count = ROW_COUNT;
+        UPDATE proxy_whitelist_app.app_status SET urls_serialized = TRUE;
+        RAISE NOTICE 'urls: computed serialized_url of % rows', __count;
+    END IF;
+    CREATE INDEX IF NOT EXISTS urls_serialized_url_md5_idx
+        ON proxy_whitelist_app.urls (md5(serialized_url));
     RETURN __count;
 END;
 $$;

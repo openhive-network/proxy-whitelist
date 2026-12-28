@@ -32,6 +32,12 @@ CREATE TABLE IF NOT EXISTS proxy_whitelist_app.urls (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS urls_url_md5_idx
 ON proxy_whitelist_app.urls (md5(url));
+-- As streamed (stream_schema_version 3), not computed here. A replica that
+-- predates it is reset to fill it (replica/README.md).
+ALTER TABLE proxy_whitelist_app.urls
+ADD COLUMN IF NOT EXISTS serialized_url TEXT NULL;
+CREATE INDEX IF NOT EXISTS urls_serialized_url_md5_idx
+ON proxy_whitelist_app.urls (md5(serialized_url));
 CREATE INDEX IF NOT EXISTS urls_by_first_block
 ON proxy_whitelist_app.urls (first_block, md5(url));
 

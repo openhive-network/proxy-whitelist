@@ -64,7 +64,7 @@ from psycopg import sql
 
 from purge import CloudflareClient, PurgeConfig, PurgeItem, Purger
 
-STREAM_SCHEMA_VERSION = 2
+STREAM_SCHEMA_VERSION = 3
 # The source's stream_page_cap(): a larger page_size would be served capped,
 # and a capped page would read as a short (range-completing) one.
 MAX_PAGE_SIZE = 100000
@@ -553,10 +553,10 @@ class PgStore:
             if hashlib.md5(r["url"].encode()).hexdigest() != r["md5"]:
                 raise SyncError(f"url row whose md5 {r['md5']} does not match its url {r['url']!r}")
         cur.execute("""
-            INSERT INTO proxy_whitelist_app.urls (url, first_block)
-            SELECT * FROM unnest(%s::TEXT[], %s::INT[])
+            INSERT INTO proxy_whitelist_app.urls (url, serialized_url, first_block)
+            SELECT * FROM unnest(%s::TEXT[], %s::TEXT[], %s::INT[])
             ON CONFLICT ((md5(url))) DO NOTHING""",
-                    ([r["url"] for r in rows], [r["first_block"] for r in rows]))
+                    ([r["url"] for r in rows], [r["serialized_url"] for r in rows], [r["first_block"] for r in rows]))
         self._resolve_pending(cur)
         return 0
 
