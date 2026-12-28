@@ -17,6 +17,8 @@ cat <<-EOF
 EOF
 }
 
+PUSH=0
+
 while [ $# -gt 0 ]; do
   case "$1" in
     --tag=*)
@@ -80,7 +82,7 @@ docker build \
 
 echo "Built postgrest-rewriter image tag ${TAG}"
 
-if [ -n "${PUSH:-}" ]; then
+if [ "${PUSH}" = 1 ]; then
   docker push "${REGISTRY}:${TAG}"
   docker push "${REGISTRY}/postgrest-rewriter:${TAG}"
   echo "Pushed image tags ${TAG}"
