@@ -4,7 +4,9 @@
 # install_app.sh needs the hivemind role and hivemind's application-registry row).
 # replica-db is the plain Postgres replica/install.sh and replica/sync.py are
 # tested against (the run-checks replica-* steps).
-# Pins follow hivesense's .aidev/test-stack.compose.yml (HAF `develop`, apps 1.28.8-rc3).
+# Pins follow hivesense's .aidev/test-stack.compose.yml (HAF `develop` build
+# pin-a1baea26, apps 1.28.8-rc3). Pin HAF by a retained `pin-*` tag: develop
+# short-sha tags are cleaned from the registry.
 x-haf-upstream-branch: "develop"
 x-apps-release: "1.28.8-rc3"
 x-haf-client: &haf-client
@@ -13,7 +15,7 @@ x-haf-client: &haf-client
       condition: service_healthy
 services:
   haf:
-    image: &haf-image registry.gitlab.syncad.com/hive/haf/testnet:2712c138@sha256:cc0a38ec48cece04ecedda65160d0701c599ebead07f183d1c56e92aa9063f59
+    image: &haf-image registry.gitlab.syncad.com/hive/haf/testnet:pin-a1baea26@sha256:019646aa11e546783d5e9c9bfde5071c43345357d9c29ba552a54f1898dfcf07
     command: ["--execute-maintenance-script=/home/hived/source/./scripts/maintenance-scripts/sleep_infinity.sh"]
     environment:
       PGCTLTIMEOUT: "600"
