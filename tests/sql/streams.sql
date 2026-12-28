@@ -384,7 +384,7 @@ BEGIN
         RAISE EXCEPTION 'check_stream_rewind: the context moved back below the stream head kept sync_uuid';
     END IF;
     IF proxy_whitelist_endpoints.sync_status() ->> 'sync_uuid' = __uuid::TEXT
-       OR (proxy_whitelist_endpoints.sync_status() ->> 'stream_schema_version')::INT != 2 THEN
+       OR (proxy_whitelist_endpoints.sync_status() ->> 'stream_schema_version')::INT != 3 THEN
         RAISE EXCEPTION 'sync_status: % after a rewind', proxy_whitelist_endpoints.sync_status();
     END IF;
     __uuid := (SELECT sync_uuid FROM proxy_whitelist_app.app_status);

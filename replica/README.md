@@ -139,6 +139,13 @@ replicated tables and cursors and bootstraps again.
 docker compose -f replica/compose.yml --env-file replica/.env run --rm replica-sync replica_sync --reset --once
 ```
 
+Upgrading a replica bootstrapped from `stream_schema_version` 2 to 3 takes
+such a reset. Version 3 adds `serialized_url` to the url rows (the URL Standard
+form that `check_url`, `is_whitelisted`, `is_url_blacklisted` and
+`url_accounts` match), and only a new bootstrap fills it. Until the bootstrap
+is complete the replica answers `unknown` for every url and reads as down, so
+upgrade replicas one at a time.
+
 ### Forced rebuild, `--rebuild`
 
 `--reset` acts only on a changed identity. To rebuild against an unchanged

@@ -4,7 +4,7 @@ SET ROLE proxy_whitelist_owner;
  * Replication streams: the app's tables as block-ordered pages a replica can
  * copy and then follow (the GET /stream/... paths of rewrite_rules.conf).
  *
- * Contract (stream_schema_version 2):
+ * Contract (stream_schema_version 3):
  *  - Chain-derived rows carry the block that introduced them (accounts, urls,
  *    url_authors: first_block) or last changed them (account_profiles:
  *    updated_block). Rows that predate the stream columns carry
@@ -29,6 +29,8 @@ SET ROLE proxy_whitelist_owner;
  *  - Stream-Sync-Uuid carries the source identity: a replica re-bootstraps
  *    when it changes. It is re-minted when the app context is moved back
  *    below blocks the streams have served (check_stream_rewind).
+ *  - A urls row carries serialized_url, the URL Standard form the endpoints
+ *    match (NULL where url does not parse); it is not part of the key.
  *  - urls, url_authors and accounts are append-only; account_profiles keeps
  *    only the current value, so a profile reappears at its new block when it
  *    changes. Rows removed by the operator CLI (cli/blacklist.py remove-all)
@@ -173,6 +175,8 @@ $$;
 
 DROP FUNCTION IF EXISTS proxy_whitelist_endpoints.stream_accounts(INT);
 DROP FUNCTION IF EXISTS proxy_whitelist_endpoints.stream_urls(INT, INT, TEXT);
+-- Its return type gained serialized_url (stream_schema_version 3).
+DROP FUNCTION IF EXISTS proxy_whitelist_endpoints.stream_urls(INT, INT, TEXT, INT);
 DROP FUNCTION IF EXISTS proxy_whitelist_endpoints.stream_url_authors(INT, INT, TEXT, TEXT);
 DROP FUNCTION IF EXISTS proxy_whitelist_endpoints.stream_profiles(INT, INT, TEXT);
 
@@ -233,7 +237,7 @@ CREATE OR REPLACE FUNCTION proxy_whitelist_endpoints.stream_urls(
     "after_md5" TEXT DEFAULT NULL,
     "page_size" INT DEFAULT 1000
 )
-RETURNS TABLE (first_block INT, md5 TEXT, url TEXT)
+RETURNS TABLE (first_block INT, md5 TEXT, url TEXT, serialized_url TEXT)
 LANGUAGE plpgsql
 STABLE
 AS $$
@@ -245,8 +249,8 @@ BEGIN
     -- Two statements rather than "after_md5 IS NULL OR ...", so that the row
     -- comparison reaches the (first_block, md5(url)) index as its scan start.
     IF stream_urls.after_md5 IS NULL THEN
-        FOR first_block, md5, url IN
-            SELECT u.first_block, md5(u.url), u.url
+        FOR first_block, md5, url, serialized_url IN
+            SELECT u.first_block, md5(u.url), u.url, u.serialized_url
             FROM proxy_whitelist_app.urls u
             WHERE u.first_block BETWEEN stream_urls.from_block AND __to
             ORDER BY u.first_block, md5(u.url)
@@ -256,8 +260,8 @@ BEGIN
             RETURN NEXT;
         END LOOP;
     ELSE
-        FOR first_block, md5, url IN
-            SELECT u.first_block, md5(u.url), u.url
+        FOR first_block, md5, url, serialized_url IN
+            SELECT u.first_block, md5(u.url), u.url, u.serialized_url
             FROM proxy_whitelist_app.urls u
             WHERE (u.first_block, md5(u.url)) > (stream_urls.from_block, stream_urls.after_md5)
               AND u.first_block <= __to
