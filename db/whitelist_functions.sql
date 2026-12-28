@@ -88,6 +88,50 @@ BEGIN
 END;
 $$;
 
+-- One-time companion rows for urls captured with markup around them (the
+-- extraction before clean_extracted_url()): for every row whose text that
+-- function changes, the cleaned text is whitelisted for each author of the
+-- raw row, through whitelist_urls() (so a blacklisted account gains nothing).
+-- The raw rows are kept. Labelled stream_head_block + 1, as backfill_accounts()
+-- labels its rows, so replicas receive them. Does nothing once
+-- app_status.urls_cleaned is set. Returns the author associations written.
+CREATE OR REPLACE FUNCTION proxy_whitelist_app.backfill_cleaned_urls()
+RETURNS BIGINT
+LANGUAGE plpgsql
+VOLATILE
+AS $$
+DECLARE
+    __block INT;
+    __rec RECORD;
+    __count BIGINT := 0;
+BEGIN
+    IF (SELECT urls_cleaned FROM proxy_whitelist_app.app_status) THEN
+        RETURN 0;
+    END IF;
+    SELECT stream_head_block + 1 INTO STRICT __block FROM proxy_whitelist_app.app_status;
+    IF __block IS NULL THEN
+        RAISE EXCEPTION 'backfill_cleaned_urls: app_status.stream_head_block is not recorded (check_stream_rewind() runs first)';
+    END IF;
+
+    FOR __rec IN
+        SELECT ua.author_id, array_agg(DISTINCT c.cleaned) AS urls
+        FROM (
+            SELECT u.id, u.url, proxy_whitelist_app.clean_extracted_url(u.url) AS cleaned
+            FROM proxy_whitelist_app.urls u
+        ) AS c
+        JOIN proxy_whitelist_app.url_authors ua ON ua.url_id = c.id
+        WHERE c.cleaned != c.url
+        GROUP BY ua.author_id
+    LOOP
+        __count := __count + proxy_whitelist_app.whitelist_urls(__rec.urls, __rec.author_id, __block);
+    END LOOP;
+
+    UPDATE proxy_whitelist_app.app_status SET urls_cleaned = TRUE;
+    RAISE NOTICE 'urls: cleaned companions written for % author associations at block %', __count, __block;
+    RETURN __count;
+END;
+$$;
+
 -- Record an account's current avatar/cover as of _block. A change is written
 -- only when the values differ from the stored ones, so updated_block moves
 -- only when the profile images do. An account that never had either image

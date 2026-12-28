@@ -58,6 +58,10 @@ BEGIN
   -- Every urls row has its serialized_url computed (backfill_serialized_urls()).
   ALTER TABLE proxy_whitelist_app.app_status
     ADD COLUMN IF NOT EXISTS urls_serialized BOOLEAN NOT NULL DEFAULT FALSE;
+  -- Every urls row whose text clean_extracted_url() changes has its cleaned
+  -- companion row (backfill_cleaned_urls()).
+  ALTER TABLE proxy_whitelist_app.app_status
+    ADD COLUMN IF NOT EXISTS urls_cleaned BOOLEAN NOT NULL DEFAULT FALSE;
   -- The version of the /stream/* contract this code serves (endpoints/stream.sql).
   ALTER TABLE proxy_whitelist_app.app_status
     ALTER COLUMN stream_schema_version SET DEFAULT 3;
