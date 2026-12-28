@@ -1,5 +1,88 @@
 -- plpython3u functions for extracting and resolving image URLs from post content.
 
+-- The URL an author meant from text that holds it: the leftmost http(s) URL
+-- whose authority is a plausible host ([A-Za-z0-9.-]+ with an optional port),
+-- after markdown backslash escapes and the HTML entities &amp; &lt; &gt;
+-- &quot; &#39; are decoded; markup around it (quotes, braces, tags, a scheme
+-- doubled in front of it) is left out, as is trailing ', ", }, ), ], . or ,.
+-- Whitespace inside the text is kept (a json_metadata image or a stored url
+-- is one URL); use extract_image_urls() for a post body. NULL where no such
+-- URL is found. Idempotent: a result cleans to itself.
+--
+-- Called with NULL, it also leaves its helpers in GD['clean_extracted_url']
+-- for extract_image_urls(): decode(text), trim(capture), clean(text) and the
+-- body-text regex fragments HOST and UNIT (one URL character or a balanced
+-- parenthesised run).
+CREATE OR REPLACE FUNCTION proxy_whitelist_app.clean_extracted_url(url TEXT)
+RETURNS TEXT
+LANGUAGE plpython3u
+IMMUTABLE
+PARALLEL SAFE
+AS $BODY$
+    cleaner = GD.get('clean_extracted_url')
+    if cleaner is None:
+        import re
+        import types
+
+        ESCAPE_OR_ENTITY = re.compile(r"""\\+([!#$%&'()*+,\-./:;=?@\[\]_~])|&(amp|lt|gt|quot|#39);""")
+        ENTITIES = {'amp': '&', 'lt': '<', 'gt': '>', 'quot': '"', '#39': "'"}
+        TRAILING = '\'",.}])'
+
+        def fragments(whitespace_ends):
+            ws = r'\s' if whitespace_ends else ''
+            plain = r"""[^%s"<>\[\]()'`{}|^\\]""" % ws
+            # An apostrophe followed by another URL character is content
+            # (f'(x)); otherwise it is the quote around the URL.
+            quote = r"""'(?!/>)(?=[^%s"<>\[\])'`{}|^\\,;])""" % ws
+            unit = r'(?:%s|%s|\((?:%s|%s)*\))' % (plain, quote, plain, quote)
+            # A host is followed by the path, query or fragment, or ends the
+            # URL before a closing quote or bracket (never before markup).
+            host = r'[A-Za-z0-9.-]+(?::[0-9]+)?(?=[/?#%s"\')\]}]|$)' % ws
+            return host, unit
+
+        def decode(text):
+            if '\\' not in text and '&' not in text:
+                return text
+            while True:
+                decoded = ESCAPE_OR_ENTITY.sub(
+                    lambda m: m.group(1) if m.group(1) is not None else ENTITIES[m.group(2)], text)
+                if decoded == text:
+                    return text
+                text = decoded
+
+        def trim(capture):
+            url = capture
+            while url:
+                last = url[-1]
+                if last in TRAILING and (last != ')' or url.count('(') < url.count(')')):
+                    url = url[:-1]
+                else:
+                    break
+            return url if PLAUSIBLE.match(url) else None
+
+        def clean(text):
+            m = WHOLE_URL.search(decode(text.strip()))
+            return trim(m.group(0).rstrip()) if m else None
+
+        body_host, body_unit = fragments(True)
+        whole_host, whole_unit = fragments(False)
+        WHOLE_URL = re.compile(r'https?://%s%s*' % (whole_host, whole_unit), re.IGNORECASE)
+        PLAUSIBLE = re.compile(r'https?://[A-Za-z0-9.-]+(?::[0-9]+)?(?:[/?#]|$)', re.IGNORECASE)
+        cleaner = GD['clean_extracted_url'] = types.SimpleNamespace(
+            decode=decode, trim=trim, clean=clean, HOST=body_host, UNIT=body_unit)
+    return None if url is None else cleaner.clean(url)
+$BODY$;
+
+GRANT EXECUTE ON FUNCTION proxy_whitelist_app.clean_extracted_url(TEXT)
+    TO haf_admin WITH GRANT OPTION;
+GRANT EXECUTE ON FUNCTION proxy_whitelist_app.clean_extracted_url(TEXT)
+    TO proxy_whitelist_user;
+
+
+-- Image URLs in a post: <img src> and markdown image targets, bare URLs with
+-- an image extension in the body, and json_metadata's image array, each
+-- cleaned as clean_extracted_url() describes (in the body, whitespace ends a
+-- URL).
 CREATE OR REPLACE FUNCTION proxy_whitelist_app.extract_image_urls(
     body TEXT,
     json_metadata TEXT
@@ -10,35 +93,50 @@ STABLE
 AS $BODY$
     import re, json
 
+    cleaner = GD.get('clean_extracted_url')
+    if cleaner is None:
+        plpy.execute('SELECT proxy_whitelist_app.clean_extracted_url(NULL)')
+        cleaner = GD['clean_extracted_url']
+    HOST, UNIT = cleaner.HOST, cleaner.UNIT
+    # A scheme doubled in front of the URL (https://https://host/...) is skipped.
+    URL = r'(?:https?://)*(https?://%s%s*)' % (HOST, UNIT)
+
     urls = set()
     IMAGE_RE = re.compile(
-        r'https?://[^\s\)\]"<>]+\.(?:tiff?|jpe?g|gif|png|svg|ico|webp|heic|heif|jfif|bmp|avif|apng)(?:\?[^\s\)\]"<>]*)?',
+        r'https?://(?=%s)%s*\.(?:tiff?|jpe?g|gif|png|svg|ico|webp|heic|heif|jfif|bmp|avif|apng)(?:\?%s*)?'
+        % (HOST, UNIT, UNIT),
         re.IGNORECASE
     )
     HTTP_RE = re.compile(r'^https?://', re.IGNORECASE)
     IMG_SRC_RE = re.compile(
-        r'<img\s[^>]*?src\s*=\s*["\']?(https?://[^\s"\'<>]+)',
+        r'<img\s[^>]*?src\s*=\s*["\']?' + URL,
         re.IGNORECASE
     )
     # Markdown image: ![alt](url) or ![alt](url "title") or ![alt](<url>).
     # Like <img>, the syntax itself declares an image, so no extension is
     # required (IPFS gateways, CDN paths and proxied /p/ URLs have none).
     MD_IMG_RE = re.compile(
-        r'!\[[^\]]*\]\(\s*<?(https?://[^\s\)\]"<>]+)',
+        r'!\[[^\]]*\]\(\s*<?' + URL,
         re.IGNORECASE
     )
 
+    def add(capture):
+        url = cleaner.trim(capture)
+        if url is not None:
+            urls.add(url)
+
     # Extract from body
     if body:
+        text = cleaner.decode(body)
         # URLs in <img> tags are images by definition, regardless of extension
-        for m in IMG_SRC_RE.finditer(body):
-            urls.add(m.group(1))
+        for m in IMG_SRC_RE.finditer(text):
+            add(m.group(1))
         # Same for markdown image syntax
-        for m in MD_IMG_RE.finditer(body):
-            urls.add(m.group(1))
+        for m in MD_IMG_RE.finditer(text):
+            add(m.group(1))
         # Also scan for bare URLs with known image extensions (markdown, etc.)
-        for m in IMAGE_RE.finditer(body):
-            urls.add(m.group(0))
+        for m in IMAGE_RE.finditer(text):
+            add(m.group(0))
 
     # Extract from json_metadata 'image' array
     # Trust the posting app: any HTTP URL in the image array is an image
@@ -49,7 +147,9 @@ AS $BODY$
                 return list(urls)
             for img in meta.get('image', []):
                 if isinstance(img, str) and HTTP_RE.match(img):
-                    urls.add(img)
+                    url = cleaner.clean(img)
+                    if url is not None:
+                        urls.add(url)
         except (json.JSONDecodeError, TypeError, AttributeError):
             pass
 
